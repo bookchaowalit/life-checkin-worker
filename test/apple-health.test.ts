@@ -139,6 +139,36 @@ describe('apple health ingest', () => {
     expect(calls).toEqual([]);
   });
 
+  it('AC-32 limits the bytes read from an Apple Health stream', async () => {
+    const encoder = new TextEncoder();
+    const payload = JSON.stringify({ date: DATE, metrics: { steps: 1 }, note: 'บันทึก' });
+    const exact = payload.padEnd(payload.length + 16 * 1024 - encoder.encode(payload).byteLength);
+    expect((await send(exact)).status).toBe(200);
+    calls = [];
+
+    const chunks = [encoder.encode(exact), encoder.encode(' '), encoder.encode('    ')];
+    let delivered = 0;
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (delivered === chunks.length) controller.close();
+        else controller.enqueue(chunks[delivered++]);
+      },
+      cancel,
+    }, { highWaterMark: 0 });
+    const init: RequestInit & { duplex: 'half' } = {
+      method: 'POST',
+      headers: { Authorization: 'Bearer phone-secret' },
+      body,
+      duplex: 'half',
+    };
+    const res = await worker.fetch(new Request('https://checkin.test/apple-health', init), env, ctx);
+    expect(res.status).toBe(413);
+    expect(delivered).toBe(2);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(calls).toEqual([]);
+  });
+
   it('AC-32 lists unknown and out-of-range values and skips empty ones', async () => {
     const res = await send({
       date: DATE,
