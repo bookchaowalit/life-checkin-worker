@@ -152,31 +152,44 @@ describe('apple health ingest', () => {
 
   it('AC-32 limits the bytes read from an Apple Health stream', async () => {
     const encoder = new TextEncoder();
-    const payload = JSON.stringify({ date: DATE, metrics: { steps: 1 }, note: 'บันทึก' });
-    const exact = payload.padEnd(payload.length + 16 * 1024 - encoder.encode(payload).byteLength);
-    expect((await send(exact)).status).toBe(200);
+    const metric = 'บันทึก';
+    const payload = JSON.stringify({ date: DATE, metrics: { steps: 1, [metric]: 0 } });
+    const exact = encoder.encode(payload.padEnd(payload.length + 16 * 1024 - encoder.encode(payload).byteLength));
+    const split = encoder.encode(payload.slice(0, payload.indexOf(metric))).byteLength + 1;
+    const chunks = [exact.subarray(0, split), exact.subarray(split, split + 1), exact.subarray(split + 1)];
+
+    const sendChunks = (parts: Uint8Array[]) => {
+      let delivered = 0;
+      const cancel = vi.fn();
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (delivered === parts.length) controller.close();
+          else controller.enqueue(parts[delivered++]);
+        },
+        cancel,
+      }, { highWaterMark: 0 });
+      const init: RequestInit & { duplex: 'half' } = {
+        method: 'POST',
+        headers: { Authorization: 'Bearer phone-secret' },
+        body,
+        duplex: 'half',
+      };
+      return {
+        response: worker.fetch(new Request('https://checkin.test/apple-health', init), env, ctx),
+        cancel,
+        delivered: () => delivered,
+      };
+    };
+
+    const accepted = await sendChunks(chunks).response;
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toMatchObject({ rejected: [{ metric, reason: 'unknown' }] });
     calls = [];
 
-    const chunks = [encoder.encode(exact), encoder.encode(' '), encoder.encode('    ')];
-    let delivered = 0;
-    const cancel = vi.fn();
-    const body = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        if (delivered === chunks.length) controller.close();
-        else controller.enqueue(chunks[delivered++]);
-      },
-      cancel,
-    }, { highWaterMark: 0 });
-    const init: RequestInit & { duplex: 'half' } = {
-      method: 'POST',
-      headers: { Authorization: 'Bearer phone-secret' },
-      body,
-      duplex: 'half',
-    };
-    const res = await worker.fetch(new Request('https://checkin.test/apple-health', init), env, ctx);
-    expect(res.status).toBe(413);
-    expect(delivered).toBe(2);
-    expect(cancel).toHaveBeenCalledOnce();
+    const overflow = sendChunks([...chunks, encoder.encode(' '), encoder.encode('    ')]);
+    expect((await overflow.response).status).toBe(413);
+    expect(overflow.delivered()).toBe(chunks.length + 1);
+    expect(overflow.cancel).toHaveBeenCalledOnce();
     expect(calls).toEqual([]);
   });
 
