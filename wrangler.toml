@@ -16,6 +16,7 @@ crons = ["30 14 * * *"]
 # Secrets are set with `wrangler secret put`:
 # TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_WEBHOOK_SECRET, EMPIRE_CHECKIN_TOKEN (rotated by platform-empire),
 # APPLE_HEALTH_TOKEN (SPEC-003, Infisical /apple-health; the iOS Shortcut sends it as a bearer).
+# APPLE_HEALTH_RECEIPT_TOKEN is shared only with the Monitor receipt endpoint, never with the Shortcut.
 [vars]
 HEALTH_ORIGIN = "https://gateway.bookchaowalit.com/v1/health"
 TIME_ORIGIN = "https://gateway.bookchaowalit.com/v1/time"

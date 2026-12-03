@@ -2,7 +2,7 @@
 // Cron sends the prompt; POST /telegram (the bot webhook) parses the owner's reply and writes it to
 // the health, time and diary cells with the `evening-checkin` automation token. Values are never logged.
 
-import { parseAppleHealth } from './apple-health';
+import { parseAppleHealth, yesterdayInBangkok } from './apple-health';
 import { parseCheckin, type Metric, type Parsed, type TimeLog } from './parse';
 
 export interface Env {
@@ -20,6 +20,7 @@ export interface Env {
   CF_VERSION_METADATA?: { id: string };
   // SPEC-003: the iOS Shortcut's bearer secret for POST /apple-health
   APPLE_HEALTH_TOKEN?: string;
+  APPLE_HEALTH_RECEIPT_TOKEN?: string;
 }
 
 const SERVICE = 'solo-empire-checkin';
@@ -258,7 +259,7 @@ async function handleTelegram(request: Request, env: Env, authorised: () => void
 }
 
 /** SPEC-003: one day of Apple Health totals from the owner's iOS Shortcut. Logs counts only. */
-async function handleAppleHealth(request: Request, env: Env): Promise<Response> {
+async function handleAppleHealth(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const auth = request.headers.get('Authorization') ?? '';
   if (!env.APPLE_HEALTH_TOKEN || !safeEqual(auth, `Bearer ${env.APPLE_HEALTH_TOKEN}`)) return json({ ok: false }, 401);
 
@@ -301,11 +302,40 @@ async function handleAppleHealth(request: Request, env: Env): Promise<Response> 
   log(env, 'apple_health', { written: written.length, failed: failed.map((f) => f.status), rejected: day.rejected.length });
 
   const ok = written.length > 0 && failed.length === 0;
+  const { MONITOR_ORIGIN: monitor, APPLE_HEALTH_RECEIPT_TOKEN: token } = env;
+  if (ok && results.every(result => result.status === 201) && day.rejected.length === 0
+      && day.date === yesterdayInBangkok(new Date()) && monitor && token) {
+    ctx.waitUntil(reportAppleHealthReceipt(env, monitor, token, day.date));
+  }
   const message = ok
     ? `✅ บันทึก Apple Health ${written.length} ค่า · ${thaiDate(day.date)}`
     : `⚠️ Apple Health · ${thaiDate(day.date)}: บันทึก ${written.length}, ไม่สำเร็จ ${failed.length}, อ่านไม่ได้ ${day.rejected.length}`;
   const status = ok ? 200 : failed.length ? 502 : 422;
   return json({ ok, date: day.date, written, failed, rejected: day.rejected, message }, status);
+}
+
+/** The private receipt contains only the date. Monitoring is independent of the Shortcut response. */
+async function reportAppleHealthReceipt(env: Env, monitor: string, token: string, day: string): Promise<void> {
+  let status = 0;
+  try {
+    const response = await fetch(`${monitor}/heartbeat/apple-health-ingest`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ day }),
+      signal: AbortSignal.timeout(MONITOR_TIMEOUT_MS),
+    });
+    status = response.status;
+    if (response.ok) {
+      const result = await response.json() as { recorded?: unknown } | null;
+      if (result?.recorded === true) return;
+    } else {
+      await response.body?.cancel();
+    }
+  } catch {
+    // Names, response content and the receipt date are excluded from failure logs.
+  }
+  log(env, 'apple_health_receipt_failed', { status });
 }
 
 interface WebhookInfo { url?: string; allowed_updates?: string[]; last_error_date?: number; pending_update_count?: number }
@@ -360,13 +390,13 @@ async function reportHeartbeat(env: Env, reasons: Set<Reason>): Promise<void> {
 }
 
 export default {
-  async fetch(request: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     let authorised = false;
     try {
       const { pathname } = new URL(request.url);
       if (pathname === '/health' && request.method === 'GET') return json({ ok: true, service: SERVICE });
       if (pathname === '/telegram' && request.method === 'POST') return await handleTelegram(request, env, () => { authorised = true; });
-      if (pathname === '/apple-health' && request.method === 'POST') return await handleAppleHealth(request, env);
+      if (pathname === '/apple-health' && request.method === 'POST') return await handleAppleHealth(request, env, ctx);
       return json({ ok: false }, 404);
     } catch (error) {
       log(env, 'error', { where: authorised ? 'telegram' : 'fetch', name: errorName(error) });

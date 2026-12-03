@@ -30,6 +30,10 @@ const MAX_KEY_LENGTH = 40;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const round = (n: number) => Math.round(n * 100) / 100;
 
+export function yesterdayInBangkok(now: Date): string {
+  return new Date(now.getTime() + BANGKOK_OFFSET_MS - DAY_MS).toISOString().slice(0, 10);
+}
+
 /** Shortcuts formats numbers by the phone's locale, so "7,25" means 7.25. */
 function toNumber(raw: unknown): number | null {
   if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
@@ -63,7 +67,7 @@ export function parseAppleHealth(body: unknown, now: Date): AppleHealthDay | Par
     }
   }
   for (const key of Object.keys(input)) {
-    if (!(key in RULES)) rejected.push({ metric: key.slice(0, MAX_KEY_LENGTH), reason: 'unknown' });
+    if (!Object.hasOwn(RULES, key)) rejected.push({ metric: key.slice(0, MAX_KEY_LENGTH), reason: 'unknown' });
   }
   return { date: body.date, metrics, rejected: rejected.slice(0, MAX_REJECTED) };
 }
