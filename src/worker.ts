@@ -3,6 +3,7 @@
 // the health, time and diary cells with the `evening-checkin` automation token. Values are never logged.
 
 import { parseAppleHealth } from './apple-health';
+import { bangkokYesterday, healthSummary } from './health-summary';
 import { parseCheckin, type Metric, type Parsed, type TimeLog } from './parse';
 
 export interface Env {
@@ -20,6 +21,10 @@ export interface Env {
   CF_VERSION_METADATA?: { id: string };
   // SPEC-003: the iOS Shortcut's bearer secret for POST /apple-health
   APPLE_HEALTH_TOKEN?: string;
+  // SPEC-004: AI health summary over an OpenAI-compatible chat API (key is a secret; base URL and model are vars)
+  AI_API_KEY?: string;
+  AI_BASE_URL?: string;
+  AI_MODEL?: string;
 }
 
 const SERVICE = 'solo-empire-checkin';
@@ -124,6 +129,7 @@ const HELP = [
   'บันทึก ข้อความ diary',
   '',
   '/checkin ส่งคำถามเช็คอินอีกรอบ',
+  '/health ให้ AI สรุปสุขภาพเมื่อวาน (หรือ /health 2026-12-06)',
 ].join('\n');
 
 /** Never throws: after the secret check the webhook must answer 200, or Telegram retries. True when Telegram accepted it. */
@@ -217,7 +223,18 @@ function summary(p: Parsed, results: WriteResult[]): string {
   return lines.join('\n');
 }
 
-async function handleTelegram(request: Request, env: Env, authorised: () => void): Promise<Response> {
+/** SPEC-004: the AI reading of one day, sent to the owner. Never throws; logs counts and status codes only. */
+export async function sendHealthSummary(env: Env, date: string, trigger: 'apple-health' | 'command'): Promise<void> {
+  try {
+    const result = await healthSummary(env, date, `🩺 สรุปสุขภาพ · ${thaiDate(date)}`);
+    const sent = await sendMessage(env, result.text);
+    log(env, 'health_summary', { trigger, rows: result.rows, metrics: result.metrics, ai: result.ai, ai_used: result.aiUsed, sent });
+  } catch (error) {
+    log(env, 'error', { where: 'health_summary', name: errorName(error) });
+  }
+}
+
+async function handleTelegram(request: Request, env: Env, ctx: ExecutionContext, authorised: () => void): Promise<Response> {
   const secret = request.headers.get('X-Telegram-Bot-Api-Secret-Token') ?? '';
   if (!env.TELEGRAM_WEBHOOK_SECRET || !safeEqual(secret, env.TELEGRAM_WEBHOOK_SECRET)) return json({ ok: false }, 401);
   authorised();
@@ -240,7 +257,12 @@ async function handleTelegram(request: Request, env: Env, authorised: () => void
     const [command, mention] = text.split(/\s+/)[0].toLowerCase().split('@');
     if (mention && mention !== BOT_USERNAME) return json({ ok: true });
     if (command === '/checkin') await sendMessage(env, promptText(parseCheckin('', new Date(message.date * 1000)).date));
-    else await sendMessage(env, HELP);
+    else if (command === '/health') {
+      const arg = text.split(/\s+/)[1];
+      const date = arg && /^\d{4}-\d{2}-\d{2}$/.test(arg) ? arg : bangkokYesterday(new Date(message.date * 1000));
+      // Answer the webhook now; the cell read and the AI call can take longer than Telegram should wait.
+      ctx.waitUntil(sendHealthSummary(env, date, 'command'));
+    } else await sendMessage(env, HELP);
     return json({ ok: true });
   }
 
@@ -258,7 +280,7 @@ async function handleTelegram(request: Request, env: Env, authorised: () => void
 }
 
 /** SPEC-003: one day of Apple Health totals from the owner's iOS Shortcut. Logs counts only. */
-async function handleAppleHealth(request: Request, env: Env): Promise<Response> {
+async function handleAppleHealth(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const auth = request.headers.get('Authorization') ?? '';
   if (!env.APPLE_HEALTH_TOKEN || !safeEqual(auth, `Bearer ${env.APPLE_HEALTH_TOKEN}`)) return json({ ok: false }, 401);
 
@@ -286,6 +308,8 @@ async function handleAppleHealth(request: Request, env: Env): Promise<Response> 
     ? `✅ บันทึก Apple Health ${written.length} ค่า · ${thaiDate(day.date)}`
     : `⚠️ Apple Health · ${thaiDate(day.date)}: บันทึก ${written.length}, ไม่สำเร็จ ${failed.length}, อ่านไม่ได้ ${day.rejected.length}`;
   const status = ok ? 200 : failed.length ? 502 : 422;
+  // SPEC-004: once the day is stored, the AI reading goes to Telegram after the Shortcut has its answer.
+  if (written.length > 0) ctx.waitUntil(sendHealthSummary(env, day.date, 'apple-health'));
   return json({ ok, date: day.date, written, failed, rejected: day.rejected, message }, status);
 }
 
@@ -341,13 +365,13 @@ async function reportHeartbeat(env: Env, reasons: Set<Reason>): Promise<void> {
 }
 
 export default {
-  async fetch(request: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     let authorised = false;
     try {
       const { pathname } = new URL(request.url);
       if (pathname === '/health' && request.method === 'GET') return json({ ok: true, service: SERVICE });
-      if (pathname === '/telegram' && request.method === 'POST') return await handleTelegram(request, env, () => { authorised = true; });
-      if (pathname === '/apple-health' && request.method === 'POST') return await handleAppleHealth(request, env);
+      if (pathname === '/telegram' && request.method === 'POST') return await handleTelegram(request, env, ctx, () => { authorised = true; });
+      if (pathname === '/apple-health' && request.method === 'POST') return await handleAppleHealth(request, env, ctx);
       return json({ ok: false }, 404);
     } catch (error) {
       log(env, 'error', { where: authorised ? 'telegram' : 'fetch', name: errorName(error) });

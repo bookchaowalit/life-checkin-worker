@@ -33,14 +33,25 @@ const ORDER = ['steps', 'sleep_hours', 'resting_heart_rate', 'heart_rate_avg', '
 type Call = { url: string; init: RequestInit };
 let calls: Call[];
 let respond: (body: Record<string, unknown>) => Response;
+// SPEC-004: a stored day starts the health summary (a cell read, then Telegram) through ctx.waitUntil.
+// Those calls go to `other`, so `calls` stays the health-metric writes this file is about.
+let other: Call[];
+let pending: Promise<unknown>[];
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   calls = [];
+  other = [];
+  pending = [];
   respond = () => new Response('{"id":1}', { status: 201 });
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init: RequestInit = {}) => {
-    calls.push({ url: String(input), init });
+    const url = String(input);
+    if ((init.method ?? 'GET') === 'GET' || url.startsWith('https://api.telegram.org')) {
+      other.push({ url, init });
+      return new Response('{"ok":true,"items":[]}', { status: 200 });
+    }
+    calls.push({ url, init });
     return respond(JSON.parse(String(init.body)));
   }));
 });
@@ -50,7 +61,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext;
+const ctx = { waitUntil: (p: Promise<unknown>) => { pending.push(p); }, passThroughOnException: () => {} } as unknown as ExecutionContext;
 
 function post(body: unknown, auth: string | null = 'Bearer phone-secret') {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
@@ -202,9 +213,11 @@ describe('apple health ingest', () => {
     vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => { lines.push(a.map(String).join(' ')); });
     await send({ date: DATE, metrics: { weight: 88.77, steps: 4321 } }, 'Bearer phone-secret');
     await send({ date: DATE, metrics: { weight: 88.77 } }, 'Bearer sentinel-secret');
+    await Promise.all(pending);
     const out = lines.join('\n');
-    expect(lines).toHaveLength(1);
-    expect(JSON.parse(lines[0])).toEqual({ event: 'apple_health', written: 2, failed: [], rejected: 0, version: 'unknown' });
+    const events = lines.map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(events.filter((e) => e.event === 'apple_health')).toEqual([{ event: 'apple_health', written: 2, failed: [], rejected: 0, version: 'unknown' }]);
+    expect(events.map((e) => e.event).sort()).toEqual(['apple_health', 'health_summary']);
     for (const s of ['88.77', '4321', 'phone-secret', 'sentinel-secret', DATE]) expect(out).not.toContain(s);
   });
 });

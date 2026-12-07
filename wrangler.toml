@@ -24,6 +24,9 @@ DIARY_ORIGIN = "https://gateway.bookchaowalit.com/v1/diary"
 # HEARTBEAT_TOKEN is a secret (Infisical /monitoring), set with `wrangler secret put`.
 PUBLIC_ORIGIN = "https://solo-empire-checkin.bookchaowalit.workers.dev"
 MONITOR_ORIGIN = "https://monitor.bookchaowalit.com"
+# SPEC-004: AI health summary. AI_API_KEY is a secret (`wrangler secret put AI_API_KEY`). Without
+# AI_BASE_URL / AI_MODEL the Worker uses https://api.openai.com/v1 and gpt-5-mini; set both here for
+# another OpenAI-compatible API. Without the key the summary sends the plain numbers.
 
 # SPEC-002: every log line names the deployed version, and Workers Logs keep the lines (D-1 = a).
 [version_metadata]
