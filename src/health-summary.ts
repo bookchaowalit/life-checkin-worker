@@ -8,6 +8,8 @@ export interface SummaryEnv {
   AI_API_KEY?: string;
   AI_BASE_URL?: string;
   AI_MODEL?: string;
+  // Sent as reasoning_effort when set. gpt-5-mini at its default effort took ~16 s, past the waitUntil budget; minimal ~9 s.
+  AI_REASONING_EFFORT?: string;
 }
 
 export interface Row { metric_type: string; value: number | string; unit?: string; source?: string; recorded_at: string; metadata?: string | Record<string, unknown> | null; updated_at?: string }
@@ -194,6 +196,7 @@ async function askAI(env: SummaryEnv, digest: Digest): Promise<{ text: string | 
           { role: 'system', content: SYSTEM_PROMPT },
           { role: 'user', content: JSON.stringify(digest) },
         ],
+        ...(env.AI_REASONING_EFFORT ? { reasoning_effort: env.AI_REASONING_EFFORT } : {}),
       }),
       signal: AbortSignal.timeout(AI_TIMEOUT_MS),
     });

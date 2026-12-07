@@ -130,6 +130,7 @@ describe('summary', () => {
     expect((call.init.headers as Record<string, string>).Authorization).toBe('Bearer ai-key');
     const body = JSON.parse(String(call.init.body));
     expect(body.model).toBe('test-model');
+    expect(body).not.toHaveProperty('reasoning_effort');
     expect(body.messages[0]).toEqual({ role: 'system', content: SYSTEM_PROMPT });
     expect(JSON.parse(body.messages[1].content)).toEqual(buildDigest(history(), DATE));
     // Markdown bold is removed: Telegram gets plain text.
@@ -151,6 +152,11 @@ describe('summary', () => {
     const down = await healthSummary(env, DATE, 'H');
     expect(down).toMatchObject({ ai: 0, aiUsed: false });
     expect(down.text).toContain(plain);
+  });
+
+  it('AC-43 sends reasoning_effort only when it is set', async () => {
+    await healthSummary({ ...env, AI_REASONING_EFFORT: 'minimal' }, DATE, 'H');
+    expect(JSON.parse(String(at('https://ai.test/')[0].init.body)).reasoning_effort).toBe('minimal');
   });
 
   it('AC-44 uses the OpenAI defaults when only the key is set', async () => {

@@ -27,6 +27,8 @@ MONITOR_ORIGIN = "https://monitor.bookchaowalit.com"
 # SPEC-004: AI health summary. AI_API_KEY is a secret (`wrangler secret put AI_API_KEY`). Without
 # AI_BASE_URL / AI_MODEL the Worker uses https://api.openai.com/v1 and gpt-5-mini; set both here for
 # another OpenAI-compatible API. Without the key the summary sends the plain numbers.
+# gpt-5-mini at its default reasoning took ~16 s and missed the 17 s AI budget (2026-12-08); minimal ~9 s.
+AI_REASONING_EFFORT = "minimal"
 
 # SPEC-002: every log line names the deployed version, and Workers Logs keep the lines (D-1 = a).
 [version_metadata]

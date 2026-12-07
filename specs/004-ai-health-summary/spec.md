@@ -34,6 +34,7 @@ Standard: ADR-0004 — TDD + SDD (architecture-docs `docs/architecture/decisions
 | A per-metric digest computed in the Worker (§4); the AI sees only the digest, never raw rows | Sending raw rows, diary text or time logs to the AI |
 | An OpenAI-compatible chat API: `AI_BASE_URL` (default `https://api.openai.com/v1`), `AI_MODEL` (default `gpt-5-mini`), secret `AI_API_KEY` | Streaming, tool use, conversation memory |
 | A plain-number fallback when the AI is not set up or fails | Retrying the AI call |
+| Optional `AI_REASONING_EFFORT` (sent as `reasoning_effort`; `minimal` in production so gpt-5-mini answers in ~9 s) | |
 | Telegram `/health [YYYY-MM-DD]` | A web page or chart |
 
 ## 3. Flow
