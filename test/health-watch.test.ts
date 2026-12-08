@@ -1,4 +1,4 @@
-// SPEC-005: the 10:00 Apple Health watch (AC-50 to AC-55).
+// SPEC-005: the 10:30 Apple Health watch (AC-50 to AC-55).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker, { type Env } from '../src/worker';
 import toml from '../wrangler.toml?raw';
@@ -16,8 +16,8 @@ const env: Env = {
   CF_VERSION_METADATA: { id: 'v-123' },
 };
 
-// 10:00 Bangkok on Tuesday 2026-12-08, so "yesterday" is Monday 2026-12-07.
-const RUN = Date.parse('2026-12-08T03:00:00Z');
+// 10:30 Bangkok on Tuesday 2026-12-08, so "yesterday" is Monday 2026-12-07.
+const RUN = Date.parse('2026-12-08T03:30:00Z');
 const row = (source: string, date: string, value = 8412) => ({
   metric_type: 'steps', value, unit: 'count', source, recorded_at: `${date}T23:59:00+07:00`,
   metadata: JSON.stringify({ date }), updated_at: `${date}T23:59:00Z`,
@@ -44,12 +44,13 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext;
-const watch = (cron = '0 3 * * *', at = RUN) => worker.scheduled({ cron, scheduledTime: at } as ScheduledController, env, ctx);
+const CRON = '30 3,14 * * *';
+const watch = (cron = CRON, at = RUN) => worker.scheduled({ cron, scheduledTime: at } as ScheduledController, env, ctx);
 const sent = () => calls.filter((c) => c.url.endsWith('/sendMessage')).map((c) => String(JSON.parse(String(c.init.body)).text));
 
 describe('apple health watch', () => {
-  it('AC-50 wrangler.toml runs the watch at 10:00 Bangkok next to the evening prompt', () => {
-    expect(toml).toMatch(/crons = \["30 14 \* \* \*", "0 3 \* \* \*"\]/);
+  it('AC-50 wrangler.toml has one shared cron: the watch at 10:30 and the evening prompt at 21:30 Bangkok', () => {
+    expect(toml).toMatch(/crons = \["30 3,14 \* \* \*"\]/);
   });
 
   it('AC-51 sends nothing when yesterday has Apple Health rows', async () => {
@@ -90,7 +91,7 @@ describe('apple health watch', () => {
     await watch();
     expect(calls.some((c) => c.url.includes('getWebhookInfo') || c.url.startsWith('https://monitor.test'))).toBe(false);
     calls = [];
-    await watch('30 14 * * *', Date.parse('2026-12-08T14:30:00Z'));
+    await watch(CRON, Date.parse('2026-12-08T14:30:00Z'));
     expect(calls.some((c) => c.url.startsWith('https://health.test'))).toBe(false);
   });
 

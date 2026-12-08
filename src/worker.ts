@@ -4,7 +4,7 @@
 
 import { parseAppleHealth } from './apple-health';
 import { bangkokYesterday, healthSummary } from './health-summary';
-import { WATCH_CRON, checkAppleHealth, watchText } from './health-watch';
+import { checkAppleHealth, isWatchRun, watchText } from './health-watch';
 import { parseCheckin, type Metric, type Parsed, type TimeLog } from './parse';
 
 export interface Env {
@@ -315,7 +315,7 @@ async function handleAppleHealth(request: Request, env: Env, ctx: ExecutionConte
   return json({ ok, date: day.date, written, failed, rejected: day.rejected, message }, status);
 }
 
-/** SPEC-005: the 10:00 check that yesterday's Apple Health rows arrived. Never throws. */
+/** SPEC-005: the 10:30 check that yesterday's Apple Health rows arrived. Never throws. */
 async function watchAppleHealth(env: Env, runMs: number): Promise<void> {
   try {
     const result = await checkAppleHealth(env, new Date(runMs));
@@ -396,7 +396,7 @@ export default {
   },
 
   async scheduled(event: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
-    if (event.cron === WATCH_CRON) {
+    if (isWatchRun(event.scheduledTime)) {
       await watchAppleHealth(env, event.scheduledTime);
       return;
     }

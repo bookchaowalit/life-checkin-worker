@@ -1,8 +1,10 @@
-// SPEC-005: at 10:00 Bangkok, check that the iOS Shortcut's Apple Health rows for yesterday reached the
+// SPEC-005: at 10:30 Bangkok, check that the iOS Shortcut's Apple Health rows for yesterday reached the
 // health cell. If none did, tell the owner in Telegram so they can run the Shortcut by hand.
 import { bangkokYesterday, fetchRows, rowDate, type SummaryEnv } from './health-summary';
 
-export const WATCH_CRON = '0 3 * * *'; // 10:00 Asia/Bangkok
+// The Workers Free plan allows 5 cron triggers per account, all in use, so the watch shares the
+// evening trigger `30 3,14 * * *`: the 03:30 UTC run (10:30 Bangkok) is the watch, 14:30 UTC the evening work.
+export const isWatchRun = (scheduledTime: number): boolean => new Date(scheduledTime).getUTCHours() === 3;
 const APPLE_SOURCE = 'apple-health';
 
 export type WatchStatus = 'ok' | 'missing' | 'unreadable';
