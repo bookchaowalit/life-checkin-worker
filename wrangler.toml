@@ -8,8 +8,9 @@ account_id = "98e152b05e32b75612ee03e955913ee2"
 workers_dev = true
 
 # 21:30 Asia/Bangkok = 14:30 UTC: the evening check-in prompt.
+# 10:00 Asia/Bangkok = 03:00 UTC: SPEC-005, alert if yesterday's Apple Health rows did not arrive.
 [triggers]
-crons = ["30 14 * * *"]
+crons = ["30 14 * * *", "0 3 * * *"]
 
 # Cell origins: the edge gateway (platform-api-gateway, gateway.bookchaowalit.com/v1/<system>) since
 # 2026-11-11. Rollback: the direct *.up.railway.app origins are in the gateway routes.json.

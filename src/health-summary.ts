@@ -165,7 +165,7 @@ export const SYSTEM_PROMPT = [
   '• ยาวไม่เกินประมาณ 1,800 ตัวอักษร',
 ].join('\n');
 
-async function fetchRows(env: SummaryEnv): Promise<Row[] | null> {
+export async function fetchRows(env: SummaryEnv): Promise<Row[] | null> {
   try {
     const res = await fetch(`${env.HEALTH_ORIGIN}/v1/health-metrics?order=desc&limit=${ROW_LIMIT}`, {
       headers: { Accept: 'application/json', Authorization: `Bearer ${env.EMPIRE_CHECKIN_TOKEN}`, 'X-Empire-Channel': 'workflow' },

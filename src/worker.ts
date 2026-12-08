@@ -4,6 +4,7 @@
 
 import { parseAppleHealth } from './apple-health';
 import { bangkokYesterday, healthSummary } from './health-summary';
+import { WATCH_CRON, checkAppleHealth, watchText } from './health-watch';
 import { parseCheckin, type Metric, type Parsed, type TimeLog } from './parse';
 
 export interface Env {
@@ -314,6 +315,17 @@ async function handleAppleHealth(request: Request, env: Env, ctx: ExecutionConte
   return json({ ok, date: day.date, written, failed, rejected: day.rejected, message }, status);
 }
 
+/** SPEC-005: the 10:00 check that yesterday's Apple Health rows arrived. Never throws. */
+async function watchAppleHealth(env: Env, runMs: number): Promise<void> {
+  try {
+    const result = await checkAppleHealth(env, new Date(runMs));
+    const sent = result.status === 'ok' ? false : await sendMessage(env, watchText(result.status, thaiDate(result.date)));
+    log(env, 'health_watch', { status: result.status, rows: result.rows, sent });
+  } catch (error) {
+    log(env, 'error', { where: 'health_watch', name: errorName(error) });
+  }
+}
+
 interface WebhookInfo { url?: string; allowed_updates?: string[]; last_error_date?: number; pending_update_count?: number }
 
 /** Compare the live webhook registration with what this Worker expects. Reads no field into a log. */
@@ -384,6 +396,10 @@ export default {
   },
 
   async scheduled(event: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
+    if (event.cron === WATCH_CRON) {
+      await watchAppleHealth(env, event.scheduledTime);
+      return;
+    }
     const reasons = new Set<Reason>();
     let promptSent = false;
     try {
