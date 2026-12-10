@@ -286,10 +286,29 @@ async function handleAppleHealth(request: Request, env: Env, ctx: ExecutionConte
   const auth = request.headers.get('Authorization') ?? '';
   if (!env.APPLE_HEALTH_TOKEN || !safeEqual(auth, `Bearer ${env.APPLE_HEALTH_TOKEN}`)) return json({ ok: false }, 401);
 
-  const text = await request.text();
-  if (new TextEncoder().encode(text).length > APPLE_MAX_BYTES) return json({ ok: false, error: 'too-large' }, 413);
+  const reader = request.body?.getReader();
+  if (!reader) return json({ ok: false, error: 'invalid-body' }, 400);
+  const bytes = new Uint8Array(APPLE_MAX_BYTES);
+  let length = 0;
   let body: unknown;
-  try { body = JSON.parse(text); } catch { return json({ ok: false, error: 'invalid-body' }, 400); }
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      if (chunk.value.byteLength > bytes.length - length) {
+        // Return the size error while the stream stops reading.
+        void reader.cancel().catch(() => {});
+        return json({ ok: false, error: 'too-large' }, 413);
+      }
+      bytes.set(chunk.value, length);
+      length += chunk.value.byteLength;
+    }
+    body = JSON.parse(new TextDecoder().decode(bytes.subarray(0, length)));
+  } catch {
+    return json({ ok: false, error: 'invalid-body' }, 400);
+  } finally {
+    reader.releaseLock();
+  }
   const day = parseAppleHealth(body, new Date());
   if ('error' in day) return json({ ok: false, error: day.error }, 400);
 
