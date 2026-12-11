@@ -44,3 +44,8 @@ enabled = true
 [observability.logs]
 enabled = true
 invocation_logs = false
+
+# SPEC-007: raw Apple Health records from the collector app (private bucket, no public access).
+[[r2_buckets]]
+binding = "HEALTH_RAW"
+bucket_name = "health-raw"

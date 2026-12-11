@@ -38,7 +38,7 @@ const ROW_LIMIT = 1000;
 const BASELINE_DAYS = 30;
 
 // Order of the reading; anything else in the cell is ignored.
-const METRICS: Record<string, { label: string; unit: string; digits: number }> = {
+export const METRICS: Record<string, { label: string; unit: string; digits: number }> = {
   sleep_hours: { label: 'การนอน', unit: 'ชม.', digits: 2 },
   hrv: { label: 'HRV', unit: 'ms', digits: 1 },
   resting_heart_rate: { label: 'ชีพจรขณะพัก', unit: 'bpm', digits: 0 },
@@ -80,17 +80,15 @@ export function rowDate(row: Row): string | null {
   return Number.isNaN(t) ? null : new Date(t + 7 * 3_600_000).toISOString().slice(0, 10);
 }
 
-/** Per metric: the target day's value against the owner's own last 7 and 30 days. */
-export function buildDigest(rows: Row[], date: string): Digest {
-  const from = addDays(date, -BASELINE_DAYS);
-  // metric -> day -> { value, rank, updated }
+/** One value per metric and day from `from` to `to` (inclusive): the device beats the check-in, then the newest row wins. */
+export function dailyValues(rows: Row[], from: string, to: string): Map<string, Map<string, number>> {
   const days = new Map<string, Map<string, { value: number; rank: number; updated: string }>>();
   for (const row of rows) {
     if (!METRICS[row.metric_type]) continue;
     const value = Number(row.value);
     if (!Number.isFinite(value) || value <= 0) continue; // a 0 means "no sample" for every metric here
     const day = rowDate(row);
-    if (!day || day < from || day > date) continue;
+    if (!day || day < from || day > to) continue;
     const rank = SOURCE_RANK[row.source ?? ''] ?? 0;
     const updated = row.updated_at ?? row.recorded_at;
     const byDay = days.get(row.metric_type) ?? new Map();
@@ -98,12 +96,18 @@ export function buildDigest(rows: Row[], date: string): Digest {
     if (!prev || rank > prev.rank || (rank === prev.rank && updated > prev.updated)) byDay.set(day, { value, rank, updated });
     days.set(row.metric_type, byDay);
   }
+  return new Map([...days].map(([metric, byDay]) => [metric, new Map([...byDay].map(([day, v]) => [day, v.value]))]));
+}
+
+/** Per metric: the target day's value against the owner's own last 7 and 30 days. */
+export function buildDigest(rows: Row[], date: string): Digest {
+  const days = dailyValues(rows, addDays(date, -BASELINE_DAYS), date);
 
   const metrics: MetricDigest[] = [];
   for (const [metric, info] of Object.entries(METRICS)) {
     const byDay = days.get(metric);
     if (!byDay) continue;
-    const at = (d: string) => byDay.get(d)?.value ?? null;
+    const at = (d: string) => byDay.get(d) ?? null;
     const prior30 = Array.from({ length: BASELINE_DAYS }, (_, i) => at(addDays(date, i - BASELINE_DAYS))).filter((v): v is number => v !== null);
     const last7 = Array.from({ length: 7 }, (_, i) => at(addDays(date, i - 7)));
     const prior7 = last7.filter((v): v is number => v !== null);

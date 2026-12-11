@@ -3,6 +3,8 @@
 // the health, time and diary cells with the `evening-checkin` automation token. Values are never logged.
 
 import { parseAppleHealth } from './apple-health';
+import { MAX_SAMPLE_BYTES, parseSampleBatch, sampleKey } from './apple-samples';
+import { dashboard, dashboardLink } from './dashboard';
 import { bangkokYesterday, healthSummary } from './health-summary';
 import { checkAppleHealth, isWatchRun, watchText } from './health-watch';
 import { parseCheckin, type Metric, type Parsed, type TimeLog } from './parse';
@@ -27,6 +29,10 @@ export interface Env {
   AI_BASE_URL?: string;
   AI_MODEL?: string;
   AI_REASONING_EFFORT?: string;
+  // SPEC-006: HMAC key for the 24 h dashboard links (a secret)
+  DASHBOARD_SECRET?: string;
+  // SPEC-007: raw records from the collector app (private R2 bucket health-raw)
+  HEALTH_RAW?: R2Bucket;
 }
 
 const SERVICE = 'solo-empire-checkin';
@@ -132,6 +138,7 @@ const HELP = [
   '',
   '/checkin ส่งคำถามเช็คอินอีกรอบ',
   '/health ให้ AI สรุปสุขภาพเมื่อวาน (หรือ /health 2026-12-06)',
+  '/dashboard ลิงก์ดูกราฟสุขภาพย้อนหลัง (ใช้ได้ 24 ชม.)',
 ].join('\n');
 
 /** Never throws: after the secret check the webhook must answer 200, or Telegram retries. True when Telegram accepted it. */
@@ -225,11 +232,17 @@ function summary(p: Parsed, results: WriteResult[]): string {
   return lines.join('\n');
 }
 
+/** SPEC-006: a fresh 24 h dashboard link, or null when the dashboard is not set up. */
+async function linkFor(env: Env): Promise<string | null> {
+  return env.DASHBOARD_SECRET && env.PUBLIC_ORIGIN ? dashboardLink(env.PUBLIC_ORIGIN, env.DASHBOARD_SECRET, Date.now()) : null;
+}
+
 /** SPEC-004: the AI reading of one day, sent to the owner. Never throws; logs counts and status codes only. */
 export async function sendHealthSummary(env: Env, date: string, trigger: 'apple-health' | 'command'): Promise<void> {
   try {
     const result = await healthSummary(env, date, `🩺 สรุปสุขภาพ · ${thaiDate(date)}`);
-    const sent = await sendMessage(env, result.text);
+    const link = await linkFor(env);
+    const sent = await sendMessage(env, link ? `${result.text}\n\n📊 กราฟย้อนหลัง (ใช้ได้ 24 ชม.):\n${link}` : result.text);
     log(env, 'health_summary', { trigger, rows: result.rows, metrics: result.metrics, ai: result.ai, ai_used: result.aiUsed, sent });
   } catch (error) {
     log(env, 'error', { where: 'health_summary', name: errorName(error) });
@@ -264,6 +277,9 @@ async function handleTelegram(request: Request, env: Env, ctx: ExecutionContext,
       const date = arg && /^\d{4}-\d{2}-\d{2}$/.test(arg) ? arg : bangkokYesterday(new Date(message.date * 1000));
       // Answer the webhook now; the cell read and the AI call can take longer than Telegram should wait.
       ctx.waitUntil(sendHealthSummary(env, date, 'command'));
+    } else if (command === '/dashboard') {
+      const link = await linkFor(env);
+      await sendMessage(env, link ? `📊 กราฟสุขภาพย้อนหลัง (ใช้ได้ 24 ชม. อย่าส่งต่อ)\n${link}` : 'ยังไม่ได้ตั้งค่า dashboard');
     } else await sendMessage(env, HELP);
     return json({ ok: true });
   }
@@ -279,6 +295,27 @@ async function handleTelegram(request: Request, env: Env, ctx: ExecutionContext,
   await sendMessage(env, summary(parsed, results));
   log(env, 'checkin', { written: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).map((r) => r.status ?? 0), rejected: parsed.rejected.length });
   return json({ ok: true });
+}
+
+/** SPEC-007: one batch of raw records from the collector app, stored as sent in R2. Logs counts only. */
+async function handleAppleSamples(request: Request, env: Env): Promise<Response> {
+  const auth = request.headers.get('Authorization') ?? '';
+  if (!env.APPLE_HEALTH_TOKEN || !safeEqual(auth, `Bearer ${env.APPLE_HEALTH_TOKEN}`)) return json({ ok: false }, 401);
+  if (!env.HEALTH_RAW) return json({ ok: false, error: 'not-configured' }, 503);
+  const declared = Number(request.headers.get('content-length') ?? 0);
+  if (declared > MAX_SAMPLE_BYTES) return json({ ok: false, error: 'too-large' }, 413);
+  const text = await request.text();
+  if (new TextEncoder().encode(text).length > MAX_SAMPLE_BYTES) return json({ ok: false, error: 'too-large' }, 413);
+  let body: unknown;
+  try { body = JSON.parse(text); } catch { return json({ ok: false, error: 'invalid-body' }, 400); }
+  const batch = parseSampleBatch(body);
+  if ('error' in batch) return json({ ok: false, error: batch.error }, 400);
+  await env.HEALTH_RAW.put(sampleKey(batch), JSON.stringify({ ...batch, received_at: new Date().toISOString() }), {
+    httpMetadata: { contentType: 'application/json' },
+    customMetadata: { count: String(batch.items.length) },
+  });
+  log(env, 'apple_samples', { kind: batch.kind, items: batch.items.length });
+  return json({ ok: true, stored: batch.items.length });
 }
 
 /** SPEC-003: one day of Apple Health totals from the owner's iOS Shortcut. Logs counts only. */
@@ -299,7 +336,7 @@ async function handleAppleHealth(request: Request, env: Env, ctx: ExecutionConte
     value: m.value,
     unit: m.unit,
     recorded_at: `${day.date}T23:59:00+07:00`,
-    metadata: JSON.stringify({ date: day.date, via: 'ios-shortcut' }),
+    metadata: JSON.stringify({ date: day.date, via: day.via }),
   }, `${APPLE_SOURCE}:${day.date}:${m.type}`, m.type)));
   const written = results.filter((r) => r.ok).map((r) => r.label);
   const failed = results.filter((r) => !r.ok).map((r) => ({ metric: r.label, status: r.status ?? 0 }));
@@ -311,7 +348,8 @@ async function handleAppleHealth(request: Request, env: Env, ctx: ExecutionConte
     : `⚠️ Apple Health · ${thaiDate(day.date)}: บันทึก ${written.length}, ไม่สำเร็จ ${failed.length}, อ่านไม่ได้ ${day.rejected.length}`;
   const status = ok ? 200 : failed.length ? 502 : 422;
   // SPEC-004: once the day is stored, the AI reading goes to Telegram after the Shortcut has its answer.
-  if (written.length > 0) ctx.waitUntil(sendHealthSummary(env, day.date, 'apple-health'));
+  // SPEC-007: only yesterday gets a reading, so the app's catch-up of older days does not flood the chat.
+  if (written.length > 0 && day.date === bangkokYesterday(new Date())) ctx.waitUntil(sendHealthSummary(env, day.date, 'apple-health'));
   return json({ ok, date: day.date, written, failed, rejected: day.rejected, message }, status);
 }
 
@@ -385,6 +423,12 @@ export default {
       if (pathname === '/health' && request.method === 'GET') return json({ ok: true, service: SERVICE });
       if (pathname === '/telegram' && request.method === 'POST') return await handleTelegram(request, env, ctx, () => { authorised = true; });
       if (pathname === '/apple-health' && request.method === 'POST') return await handleAppleHealth(request, env, ctx);
+      if (pathname === '/apple-health/samples' && request.method === 'POST') return await handleAppleSamples(request, env);
+      if (pathname === '/dashboard' && request.method === 'GET') {
+        const result = await dashboard(env, new URL(request.url), new Date());
+        log(env, 'dashboard', { status: result.status, rows: result.rows, metrics: result.metrics });
+        return result.response;
+      }
       return json({ ok: false }, 404);
     } catch (error) {
       log(env, 'error', { where: authorised ? 'telegram' : 'fetch', name: errorName(error) });
