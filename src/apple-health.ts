@@ -3,7 +3,7 @@
 
 export interface HealthValue { type: string; value: number; unit: string }
 export interface Rejection { metric: string; reason: 'unknown' | 'out-of-range' }
-export interface AppleHealthDay { date: string; metrics: HealthValue[]; rejected: Rejection[] }
+export interface AppleHealthDay { date: string; metrics: HealthValue[]; rejected: Rejection[]; via: 'ios-shortcut' | 'ios-app' }
 export type ParseError = { error: 'invalid-body' | 'invalid-date' };
 
 interface Rule { unit: string; min: number; max: number; integer?: boolean }
@@ -19,6 +19,8 @@ const RULES: Record<string, Rule> = {
   exercise_minutes: { unit: 'min', min: 0, max: 1_440 },
   walking_distance: { unit: 'km', min: 0, max: 200 },
   weight: { unit: 'kg', min: 20, max: 300 },
+  // SPEC-007: the collector app also sends water, in the check-in's unit.
+  water: { unit: 'L', min: 0, max: 10 },
 };
 
 const BANGKOK_OFFSET_MS = 7 * 3_600_000;
@@ -65,5 +67,6 @@ export function parseAppleHealth(body: unknown, now: Date): AppleHealthDay | Par
   for (const key of Object.keys(input)) {
     if (!Object.hasOwn(RULES, key)) rejected.push({ metric: key.slice(0, MAX_KEY_LENGTH), reason: 'unknown' });
   }
-  return { date: body.date, metrics, rejected: rejected.slice(0, MAX_REJECTED) };
+  const via = body.via === 'ios-app' ? 'ios-app' : 'ios-shortcut';
+  return { date: body.date, metrics, rejected: rejected.slice(0, MAX_REJECTED), via };
 }
