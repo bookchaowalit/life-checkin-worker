@@ -80,6 +80,72 @@ const send = async (body: unknown, auth?: string | null, e: Env = env) => {
 const sentBodies = () => calls.map((c) => JSON.parse(String(c.init.body)) as Record<string, unknown>);
 
 describe('apple health ingest', () => {
+  const monitor = 'https://monitor.test';
+  const receiptUrl = `${monitor}/heartbeat/apple-health-ingest`;
+  const monitoring: Env = {
+    ...env, MONITOR_ORIGIN: monitor, APPLE_HEALTH_RECEIPT_TOKEN: 'apple-receipt-token', HEARTBEAT_TOKEN: 'cron-token',
+  };
+
+  it('reports a date-only receipt after all of yesterday’s accepted metrics are stored', async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockImplementationOnce(async () => new Response('{"id":1}', { status: 201 }));
+    fetchMock.mockImplementationOnce(async () => new Response('{"id":2}', { status: 201 }));
+    fetchMock.mockImplementationOnce(async () => Response.json({ recorded: true }));
+    const result = await send({ date: DATE, metrics: { steps: 23, hrv: 51 } }, undefined, monitoring);
+    expect(result.status).toBe(200);
+    await Promise.all(pending);
+    const receipts = fetchMock.mock.calls.filter(([url]) => String(url) === receiptUrl);
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0]).toEqual([receiptUrl, expect.objectContaining({
+      method: 'POST',
+      redirect: 'manual',
+      headers: { Authorization: 'Bearer apple-receipt-token', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ day: DATE }),
+    })]);
+  });
+
+  it('leaves freshness unchanged for empty, rejected, partially written, or off-schedule data', async () => {
+    await send({ date: DATE, metrics: {} }, undefined, monitoring);
+    await send({ date: DATE, metrics: { steps: 23, weight: -17 } }, undefined, monitoring);
+    const unrecognized = await send({ date: DATE, metrics: { steps: 23, constructor: 'fixture' } }, undefined, monitoring);
+    expect(unrecognized.body.rejected).toEqual([{ metric: 'constructor', reason: 'unknown' }]);
+    await send({ date: '2026-10-26', metrics: { steps: 23 } }, undefined, monitoring);
+    await send({ date: '2026-10-28', metrics: { steps: 23 } }, undefined, monitoring);
+    respond = body => new Response(null, { status: body.metric_type === 'hrv' ? 503 : 201 });
+    expect((await send({ date: DATE, metrics: { steps: 23, hrv: 51 } }, undefined, monitoring)).status).toBe(502);
+    respond = () => new Response(null, { status: 202 });
+    expect((await send({ date: DATE, metrics: { steps: 23 } }, undefined, monitoring)).status).toBe(200);
+    await Promise.all(pending);
+    expect(vi.mocked(fetch).mock.calls.every(([url]) => String(url) !== receiptUrl)).toBe(true);
+  });
+
+  it('does not fall back to the cron heartbeat token or an unset Monitor origin', async () => {
+    expect((await send({ date: DATE, metrics: { steps: 23 } }, undefined,
+      { ...monitoring, APPLE_HEALTH_RECEIPT_TOKEN: undefined })).status).toBe(200);
+    expect((await send({ date: DATE, metrics: { steps: 23 } }, undefined,
+      { ...monitoring, MONITOR_ORIGIN: undefined })).status).toBe(200);
+    await Promise.all(pending);
+    expect(vi.mocked(fetch).mock.calls.every(([url]) => String(url) !== receiptUrl)).toBe(true);
+  });
+
+  it.each([503, 200, 0])('preserves the Shortcut response when the Monitor does not confirm storage: %s', async (status) => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockImplementationOnce(async () => new Response(null, { status: 201 }));
+    fetchMock.mockImplementationOnce(async () => {
+      if (status === 0) throw new Error('test-only transport detail');
+      return Response.json({ recorded: false }, { status });
+    });
+    const logger = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect((await send({ date: DATE, metrics: { steps: 23 } }, undefined, monitoring)).status).toBe(200);
+      await Promise.all(pending);
+      const lines = logger.mock.calls.map(args => JSON.parse(String(args[0])));
+      expect(lines).toContainEqual({ event: 'apple_health_receipt_failed', status, version: 'unknown' });
+      expect(JSON.stringify(lines)).not.toContain('test-only transport detail');
+    } finally {
+      logger.mockRestore();
+    }
+  });
   it('AC-30 rejects missing or wrong secrets', async () => {
     const body = { date: DATE, metrics: ALL };
     expect((await send(body, null)).status).toBe(401);
@@ -147,6 +213,49 @@ describe('apple health ingest', () => {
   it('AC-32 rejects bodies over 16 KiB', async () => {
     const big = JSON.stringify({ date: DATE, metrics: { steps: 1 }, pad: 'x'.repeat(16 * 1024) });
     expect(await send(big)).toEqual({ status: 413, body: { ok: false, error: 'too-large' } });
+    expect(calls).toEqual([]);
+  });
+
+  it('AC-32 limits the bytes read from an Apple Health stream', async () => {
+    const encoder = new TextEncoder();
+    const metric = 'บันทึก';
+    const payload = JSON.stringify({ date: DATE, metrics: { steps: 1, [metric]: 0 } });
+    const exact = encoder.encode(payload.padEnd(payload.length + 16 * 1024 - encoder.encode(payload).byteLength));
+    const split = encoder.encode(payload.slice(0, payload.indexOf(metric))).byteLength + 1;
+    const chunks = [exact.subarray(0, split), exact.subarray(split, split + 1), exact.subarray(split + 1)];
+
+    const sendChunks = (parts: Uint8Array[]) => {
+      let delivered = 0;
+      const cancel = vi.fn();
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (delivered === parts.length) controller.close();
+          else controller.enqueue(parts[delivered++]);
+        },
+        cancel,
+      }, { highWaterMark: 0 });
+      const init: RequestInit & { duplex: 'half' } = {
+        method: 'POST',
+        headers: { Authorization: 'Bearer phone-secret' },
+        body,
+        duplex: 'half',
+      };
+      return {
+        response: worker.fetch(new Request('https://checkin.test/apple-health', init), env, ctx),
+        cancel,
+        delivered: () => delivered,
+      };
+    };
+
+    const accepted = await sendChunks(chunks).response;
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toMatchObject({ rejected: [{ metric, reason: 'unknown' }] });
+    calls = [];
+
+    const overflow = sendChunks([...chunks, encoder.encode(' '), encoder.encode('    ')]);
+    expect((await overflow.response).status).toBe(413);
+    expect(overflow.delivered()).toBe(chunks.length + 1);
+    expect(overflow.cancel).toHaveBeenCalledOnce();
     expect(calls).toEqual([]);
   });
 

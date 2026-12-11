@@ -65,7 +65,7 @@ export function parseAppleHealth(body: unknown, now: Date): AppleHealthDay | Par
     }
   }
   for (const key of Object.keys(input)) {
-    if (!(key in RULES)) rejected.push({ metric: key.slice(0, MAX_KEY_LENGTH), reason: 'unknown' });
+    if (!Object.hasOwn(RULES, key)) rejected.push({ metric: key.slice(0, MAX_KEY_LENGTH), reason: 'unknown' });
   }
   const via = body.via === 'ios-app' ? 'ios-app' : 'ios-shortcut';
   return { date: body.date, metrics, rejected: rejected.slice(0, MAX_REJECTED), via };
