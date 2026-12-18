@@ -36,7 +36,7 @@ Standard: ADR-0004 — TDD + SDD (architecture-docs `docs/architecture/decisions
 | In scope | Out of scope (non-goals) |
 |---|---|
 | After the cron prompt: read `getWebhookInfo`, compare it with the expected registration, POST one heartbeat `checkin-daily` to the monitor | Changing or re-registering the webhook automatically (a mismatch is reported, never "fixed" by the Worker) |
-| One new heartbeat job `checkin-daily` (25 h window) in platform-uptime-worker | Sentry or another error-tracking vendor (D-1 option c; a later spec) |
+| One new heartbeat job `checkin-daily` (25 h window) in platform-uptime-worker | Sentry or another error-tracking vendor (D-1 option c; a later spec: [SPEC-008](../008-optional-sentry/spec.md), optional, off unless `SENTRY_DSN` is set) |
 | Workers Logs persistence (`[observability] enabled = true`) if D-1 = (a) | Per-job heartbeat tokens in the monitor (D-2 option b; a separate platform-uptime-worker spec) |
 | A `version` field on every log line through one log helper | A second daily check at 21:40 for a cron that never fires (detected only by the 25 h window, see §5) |
 | A top-level catch in `fetch` and `scheduled`; a short chat notice to the owner when a reply fails with an exception | Retries of the heartbeat (one attempt by design: the next run reports again, and a missing run alerts through the window) |
