@@ -14,7 +14,7 @@ Standard: ADR-0004 — TDD + SDD (architecture-docs `docs/architecture/decisions
 
 | Field | Value |
 |---|---|
-| Spec ID / version | SPEC-008 / 0.1 |
+| Spec ID / version | SPEC-008 / 0.2 |
 | Status | **proposed**: written with the change at the owner's request (2026-12-18). Merging the pull request is the approval; Sentry stays off until the `SENTRY_DSN` secret is set after the merge |
 | Repository / path | bookchaowalit/life-checkin-worker / `specs/008-optional-sentry/spec.md` |
 | Owner (maker) | Claude Code |
@@ -78,3 +78,4 @@ Standard: ADR-0004 — TDD + SDD (architecture-docs `docs/architecture/decisions
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-12-18 | Proposed with the implementation (optional SDK, off unless `SENTRY_DSN` is set) |
+| 0.2 | 2026-12-18 | Codex review: a `SENTRY_DSN` that is not a well-formed DSN string (number, object, empty, malformed) means off and never throws; incoming `sentry-trace`, `baggage`, `traceparent` and `tracestate` headers are removed before the SDK sees the request, and the scrub drops the dynamic sampling context (envelope `trace` header). Tests in `test/sentry.test.ts` |
