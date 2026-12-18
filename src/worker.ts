@@ -8,6 +8,7 @@ import { dashboard, dashboardLink } from './dashboard';
 import { bangkokYesterday, healthSummary } from './health-summary';
 import { checkAppleHealth, isWatchRun, watchText } from './health-watch';
 import { parseCheckin, type Metric, type Parsed, type TimeLog } from './parse';
+import { reportError, withOptionalSentry } from './sentry';
 
 export interface Env {
   TELEGRAM_BOT_TOKEN: string;
@@ -34,6 +35,8 @@ export interface Env {
   DASHBOARD_SECRET?: string;
   // SPEC-007: raw records from the collector app (private R2 bucket health-raw)
   HEALTH_RAW?: R2Bucket;
+  // SPEC-008: optional Sentry error reporting (a secret); unset = Sentry off
+  SENTRY_DSN?: string;
 }
 
 const SERVICE = 'solo-empire-checkin';
@@ -247,6 +250,7 @@ export async function sendHealthSummary(env: Env, date: string, trigger: 'apple-
     log(env, 'health_summary', { trigger, rows: result.rows, metrics: result.metrics, ai: result.ai, ai_used: result.aiUsed, sent });
   } catch (error) {
     log(env, 'error', { where: 'health_summary', name: errorName(error) });
+    reportError(error, 'health_summary');
   }
 }
 
@@ -386,6 +390,7 @@ async function watchAppleHealth(env: Env, runMs: number): Promise<void> {
     log(env, 'health_watch', { status: result.status, rows: result.rows, sent });
   } catch (error) {
     log(env, 'error', { where: 'health_watch', name: errorName(error) });
+    reportError(error, 'health_watch');
   }
 }
 
@@ -464,7 +469,7 @@ async function reportHeartbeat(env: Env, reasons: Set<Reason>): Promise<void> {
   }
 }
 
-export default {
+const handler = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     let authorised = false;
     try {
@@ -481,6 +486,7 @@ export default {
       return json({ ok: false }, 404);
     } catch (error) {
       log(env, 'error', { where: authorised ? 'telegram' : 'fetch', name: errorName(error) });
+      reportError(error, authorised ? 'telegram' : 'fetch');
       // After the secret check Telegram must get 200 (AD-06); the owner learns about it in the chat.
       if (!authorised) return json({ ok: false }, 500);
       await sendMessage(env, ERROR_NOTICE);
@@ -501,9 +507,13 @@ export default {
       for (const reason of await checkWebhook(env, event.scheduledTime)) reasons.add(reason);
     } catch (error) {
       log(env, 'error', { where: 'scheduled', name: errorName(error) });
+      reportError(error, 'scheduled');
       if (!promptSent) reasons.add('prompt-not-sent');
       reasons.add('exception');
     }
     await reportHeartbeat(env, reasons);
   },
 };
+
+// SPEC-008: Sentry only when the SENTRY_DSN secret is set; otherwise the handler runs as before.
+export default withOptionalSentry(handler);

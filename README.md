@@ -38,6 +38,10 @@ Each message is stored as sent. Sending the same item twice on one day stores it
 - After the 21:30 prompt the cron reads `getWebhookInfo` and posts one heartbeat `checkin-daily` to the uptime monitor: `{"ok":true,"failed":[]}`, or `ok:false` with fixed reason codes (`prompt-not-sent`, `webhook-info-unavailable`, `webhook-url-mismatch`, `webhook-updates-missing`, `webhook-recent-error`, `webhook-pending-backlog`, `exception`). The monitor alerts on `ok:false` at once and on a missing report after 25 h.
 - Every log line carries `version` (Workers version metadata) and Workers Logs keep them (`[observability]`). An unexpected exception logs `{event:"error", where, name}` only; after the secret check the owner also gets a short chat notice.
 
+## Error reporting (SPEC-008, optional)
+
+`src/sentry.ts` wraps the handler with `@sentry/cloudflare` only when the `SENTRY_DSN` secret is set; unset, the Worker runs exactly as without it. Each exception the Worker catches is sent with `reportError` next to its `error` log line. Errors only: no tracing, trace headers or breadcrumbs, `dataCollection` all off, and a `beforeSend` scrub that keeps only the exception type, stack frames (no variables or source lines) and platform contexts. Request headers (the webhook secret), bodies, message text, chat ids and bot tokens never reach Sentry. `compatibility_flags = ["nodejs_als"]` is needed because the SDK imports `node:async_hooks`.
+
 ## Deploy
 
 ```
@@ -45,7 +49,7 @@ npm ci && npm test
 infisical run --projectId "$INFISICAL_PROJECT_ID" --env dev --path /cloudflare --silent -- npx wrangler deploy
 ```
 
-Secrets (`wrangler secret put`): `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` (Infisical `/telegram` NOTI values), `TELEGRAM_WEBHOOK_SECRET` (Infisical `/telegram` `TELEGRAM_CHECKIN_WEBHOOK_SECRET`), and `EMPIRE_CHECKIN_TOKEN` (set by token-rotate). Since SPEC-002 also `HEARTBEAT_TOKEN` (Infisical `/monitoring`), used to report the daily heartbeat `checkin-daily` to the uptime monitor; when that token is rotated, update this Worker too.
+Secrets (`wrangler secret put`): `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` (Infisical `/telegram` NOTI values), `TELEGRAM_WEBHOOK_SECRET` (Infisical `/telegram` `TELEGRAM_CHECKIN_WEBHOOK_SECRET`), and `EMPIRE_CHECKIN_TOKEN` (set by token-rotate). Since SPEC-002 also `HEARTBEAT_TOKEN` (Infisical `/monitoring`), used to report the daily heartbeat `checkin-daily` to the uptime monitor; when that token is rotated, update this Worker too. Optional since SPEC-008: `SENTRY_DSN` (Sentry project `life-checkin-worker`, org `personal-yu0`); unset = Sentry off.
 
 Webhook: `setWebhook` with `url=https://solo-empire-checkin.bookchaowalit.workers.dev/telegram`, `secret_token=<TELEGRAM_CHECKIN_WEBHOOK_SECRET>`, `allowed_updates=["message","edited_message"]` (SPEC-001 v1.2: edits get the hint from AC-19).
 

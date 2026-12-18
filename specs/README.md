@@ -9,3 +9,4 @@
 | [SPEC-005](005-health-data-watch/spec.md) | approved | 10:30 check: Telegram alert when yesterday's Apple Health rows did not arrive |
 | [SPEC-006](006-health-dashboard/spec.md) | approved | Private dashboard: 30/90-day charts per metric behind a 24 h link from the bot |
 | [SPEC-007](007-collector-intake/spec.md) | approved | Collector app intake: raw Health records to R2 `health-raw`, daily totals with catch-up, water |
+| [SPEC-008](008-optional-sentry/spec.md) | proposed | Optional Sentry error reporting: off unless `SENTRY_DSN` is set; exception type and stack only |

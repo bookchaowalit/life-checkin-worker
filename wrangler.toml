@@ -1,6 +1,8 @@
 name = "solo-empire-checkin"
 main = "src/worker.ts"
 compatibility_date = "2026-10-01"
+# @sentry/cloudflare imports node:async_hooks (AsyncLocalStorage); nodejs_als exposes only that module (SPEC-008).
+compatibility_flags = ["nodejs_als"]
 account_id = "98e152b05e32b75612ee03e955913ee2"
 
 # Public at https://solo-empire-checkin.bookchaowalit.workers.dev
@@ -19,6 +21,8 @@ crons = ["30 3,14 * * *"]
 # TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_WEBHOOK_SECRET, EMPIRE_CHECKIN_TOKEN (rotated by platform-empire),
 # APPLE_HEALTH_TOKEN (SPEC-003, Infisical /apple-health; the iOS Shortcut sends it as a bearer).
 # APPLE_HEALTH_RECEIPT_TOKEN is shared only with the Monitor receipt endpoint, never with the Shortcut.
+# SENTRY_DSN (optional, SPEC-008): Sentry project life-checkin-worker in org personal-yu0. Unset = Sentry off,
+# the Worker runs exactly as without it.
 [vars]
 HEALTH_ORIGIN = "https://gateway.bookchaowalit.com/v1/health"
 TIME_ORIGIN = "https://gateway.bookchaowalit.com/v1/time"
