@@ -1,0 +1,64 @@
+{
+  "health": {
+    "type": "object", "required": ["ok", "service"], "additionalProperties": false,
+    "properties": { "ok": { "const": true }, "service": { "const": "solo-empire-checkin" } }
+  },
+  "apple-health-answer": {
+    "type": "object", "required": ["ok", "date", "written", "failed", "rejected", "message"], "additionalProperties": false,
+    "properties": {
+      "ok": { "type": "boolean" },
+      "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+      "written": { "type": "array", "items": { "type": "string" } },
+      "failed": { "type": "array" },
+      "rejected": {
+        "type": "array",
+        "items": {
+          "type": "object", "required": ["metric", "reason"], "additionalProperties": false,
+          "properties": { "metric": { "type": "string" }, "reason": { "enum": ["out-of-range", "unknown"] } }
+        }
+      },
+      "message": { "type": "string" }
+    }
+  },
+  "samples-answer": {
+    "type": "object", "required": ["ok", "stored"], "additionalProperties": false,
+    "properties": { "ok": { "const": true }, "stored": { "type": "integer" } }
+  },
+  "health-metric-write": {
+    "type": "object", "required": ["source", "metric_type", "value", "unit", "recorded_at", "metadata"], "additionalProperties": false,
+    "properties": {
+      "source": { "enum": ["telegram-checkin", "apple-health"] },
+      "metric_type": { "type": "string" },
+      "value": { "type": "number" },
+      "unit": { "type": "string" },
+      "recorded_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T.*\\+07:00$" },
+      "metadata": { "type": "string" }
+    }
+  },
+  "time-log-write": {
+    "type": "object", "required": ["log_date", "domain", "activity", "minutes", "notes"], "additionalProperties": false,
+    "properties": {
+      "log_date": { "type": "string" },
+      "domain": { "enum": ["work", "learning", "personal"] },
+      "activity": { "type": "string" },
+      "minutes": { "type": "integer" },
+      "notes": { "const": "telegram-checkin" }
+    }
+  },
+  "journal-entry-write": {
+    "type": "object", "required": ["entry_type", "title", "content", "mood", "energy_level", "entry_date", "tags"], "additionalProperties": false,
+    "properties": {
+      "entry_type": { "const": "daily" },
+      "title": { "type": "string" },
+      "content": { "type": "string" },
+      "mood": { "type": ["integer", "null"] },
+      "energy_level": { "type": ["integer", "null"] },
+      "entry_date": { "type": "string" },
+      "tags": { "const": "checkin" }
+    }
+  },
+  "heartbeat": {
+    "type": "object", "required": ["ok", "failed"], "additionalProperties": false,
+    "properties": { "ok": { "type": "boolean" }, "failed": { "type": "array", "items": { "type": "string" } } }
+  }
+}
